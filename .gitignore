@@ -1,0 +1,28 @@
+# Build outputs
+Debug/
+Release/
+Objects/
+Listings/
+build/
+
+# Compiled files
+*.o
+*.d
+*.axf
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+
+# Eclipse workspace
+.metadata/
+
+# Temporary files
+*.tmp
+*.bak
+*.log
+
+# Operating system
+Thumbs.db
+.DS_Store
