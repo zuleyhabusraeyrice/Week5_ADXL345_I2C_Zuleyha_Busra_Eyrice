@@ -1,5 +1,6 @@
 #include "NuMicro.h"
 #include "adxl345.h"
+#include "tilt.h"
 
 /* Sensor nesneleri */
 static ADXL345_Object_t * volatile sensor1;
@@ -29,6 +30,10 @@ static volatile float g_x = 0.0f;
 static volatile float g_y = 0.0f;
 static volatile float g_z = 0.0f;
 
+/* Guncel egim durumu */
+
+static volatile TiltState_t tilt_state = TILT_CENTER;
+
 /* Her 1 ms'de calisir */
 void SysTick_Handler(void)
 {
@@ -57,6 +62,36 @@ static void LED_SetAll(uint8_t state)
     PF6 = state;
     PF7 = state;
     PF8 = state;
+}
+
+/* Egim yonune gore LED kontrolu */
+
+static void TiltLED_Update(TiltState_t state)
+{
+    /* Once tum LED'leri kapat */
+    LED_SetAll(0U);
+
+    switch (state)
+    {
+        case TILT_LEFT:
+
+            PF8 = 1;
+            break;
+
+        case TILT_CENTER:
+
+            PF7 = 1;
+            break;
+
+        case TILT_RIGHT:
+
+            PF6 = 1;
+            break;
+
+        default:
+
+            break;
+    }
 }
 
 /* Sensor hata gostergesi */
@@ -150,6 +185,13 @@ int32_t main(void)
                 g_y = sensor_data.g_y;
                 g_z = sensor_data.g_z;
                 read_count++;
+                /* Egim durumunu hesapla */
+
+                tilt_state = Tilt_Update(tilt_state, g_x);
+
+                /* LED cikislarini guncelle */
+
+                TiltLED_Update(tilt_state);
             }
             else
             {
