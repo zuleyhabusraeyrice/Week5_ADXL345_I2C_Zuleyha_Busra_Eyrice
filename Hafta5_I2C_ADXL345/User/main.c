@@ -1,15 +1,142 @@
 #include "NuMicro.h"
+#include "adxl345.h"
+
+/* Sensor nesneleri */
+static ADXL345_Object_t * volatile sensor1;
+static ADXL345_Object_t * volatile sensor2;
+
+/* Debug degiskenleri */
+static volatile uint8_t singleton_test = 0U;
+static volatile uint8_t sensor_id = 0U;
+static volatile uint8_t init_result = 0U;
+static volatile uint8_t sensor_error = 0U;
+
+/* Zaman sayaci */
+static volatile uint32_t system_ms = 0U;
+
+
+/* Her 1 ms'de calisir */
+void SysTick_Handler(void)
+{
+    system_ms++;
+}
+
+
+/* LED pinlerini hazirla */
+static void LED_Init(void)
+{
+    SYS->GPF_MFPH &= ~SYS_GPF_MFPH_PF8MFP_Msk;
+
+    SYS->GPF_MFPL &= ~(SYS_GPF_MFPL_PF7MFP_Msk |
+                       SYS_GPF_MFPL_PF6MFP_Msk);
+
+    GPIO_SetMode(PF, BIT6 | BIT7 | BIT8,
+                 GPIO_MODE_OUTPUT);
+
+    PF6 = 0;
+    PF7 = 0;
+    PF8 = 0;
+}
+
+
+/* Uc LED'i birlikte kontrol et */
+static void LED_SetAll(uint8_t state)
+{
+    PF6 = state;
+    PF7 = state;
+    PF8 = state;
+}
+
+
+/* Sensor hata gostergesi */
+static void ErrorLED_Update(uint32_t now)
+{
+    static uint32_t last_toggle = 0U;
+    static uint8_t led_state = 0U;
+
+    if ((now - last_toggle) >= 125U)
+    {
+        last_toggle = now;
+
+        led_state ^= 1U;
+
+        LED_SetAll(led_state);
+    }
+}
+
 
 int32_t main(void)
 {
+    uint32_t last_check = 0U;
+
     SYS_UnlockReg();
 
     SystemCoreClockUpdate();
 
+    LED_Init();
+
     SYS_LockReg();
+
+    /* 1 ms SysTick */
+    if (SysTick_Config(SystemCoreClock / 1000U) != 0U)
+    {
+        LED_SetAll(1U);
+
+        while (1)
+        {
+            __WFI();
+        }
+    }
+
+    /* Singleton kontrolu */
+    sensor1 = ADXL345_GetInstance();
+    sensor2 = ADXL345_GetInstance();
+
+    if (sensor1 == sensor2 && sensor1 != 0)
+    {
+        singleton_test = 1U;
+    }
+
+    /* Sensoru baslat */
+    init_result = sensor1->init(sensor1);
+
+    if (init_result == 0U)
+    {
+        sensor_error = 1U;
+    }
+    else
+    {
+        sensor_id = sensor1->read_devid(sensor1);
+
+        if (sensor_id == 0U)
+        {
+            sensor_error = 1U;
+        }
+    }
 
     while (1)
     {
+        uint32_t now = system_ms;
 
+        /* Sensor hatasi varsa LED alarmi */
+        if (sensor_error != 0U)
+        {
+            ErrorLED_Update(now);
+        }
+
+        /* Sensor baglantisini periyodik kontrol et */
+        else if ((now - last_check) >= 50U)
+        {
+            last_check = now;
+
+            sensor_id = sensor1->read_devid(sensor1);
+
+            if (sensor_id == 0U)
+            {
+                sensor_error = 1U;
+            }
+        }
+
+        __WFI();
     }
 }
