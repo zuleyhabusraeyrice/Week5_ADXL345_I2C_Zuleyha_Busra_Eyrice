@@ -38,6 +38,9 @@ struct ADXL345_Object
 
     uint8_t (*read_xyz)(ADXL345_Object_t *self,
                         ADXL345_Data_t *out_data);
+
+    /* Basari 1, I2C hatasi 0. Detected sadece SINGLE_TAP icin 1 olur. */
+    uint8_t (*read_tap)(ADXL345_Object_t *self, uint8_t *detected);
 };
 
 

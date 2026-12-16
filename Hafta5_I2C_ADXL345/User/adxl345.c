@@ -20,7 +20,18 @@
 #define ADXL345_REG_DATAX0  0x32U
 #define ADXL345_DATA_SIZE   6U
 
-/* Surucu fonksiyonlarinin bildirimleri */
+#define REG_THRESH_TAP  0x1DU
+#define REG_DUR         0x21U
+#define REG_TAP_AXES    0x2AU
+#define REG_INT_ENABLE  0x2EU
+#define REG_INT_MAP     0x2FU
+#define REG_INT_SOURCE  0x30U
+#define SINGLE_TAP_BIT  0x40U
+#define TAP_THRESHOLD   0x20U  /* 2 g */
+#define TAP_DURATION    0x20U  /* 32 x 625 us = 20 ms */
+
+static uint8_t ADXL345_ReadTap(ADXL345_Object_t *self, uint8_t *detected);
+
 
 static uint8_t ADXL345_Init(ADXL345_Object_t *self);
 
@@ -40,7 +51,8 @@ static ADXL345_Object_t s_adxl345_instance =
 
     .init           = ADXL345_Init,
     .read_devid     = ADXL345_ReadDEVID,
-    .read_xyz       = ADXL345_ReadXYZ
+    .read_xyz       = ADXL345_ReadXYZ,
+    .read_tap       = ADXL345_ReadTap
 };
 
 /* Singleton erisim fonksiyonu */
@@ -237,6 +249,26 @@ error:
     return 0U;
 }
 
+/* INT_SOURCE okundugunda sensorun kilitli tap kesmesi temizlenir. */
+static uint8_t ReadInterruptSource(ADXL345_Object_t *self, uint8_t *source)
+{
+    return ADXL345_WaitStop(self->i2c_port) &&
+           ADXL345_ReadRegister(self, REG_INT_SOURCE, source) &&
+           ADXL345_WaitStop(self->i2c_port);
+}
+
+static uint8_t ADXL345_ReadTap(ADXL345_Object_t *self, uint8_t *detected)
+{
+    uint8_t source;
+    if (!self || !detected || !self->is_initialized)
+        return 0U;
+    *detected = 0U;
+    if (!ReadInterruptSource(self, &source))
+        return 0U;
+    *detected = (source & SINGLE_TAP_BIT) != 0U;
+    return 1U;
+}
+
 /* Sensor baslatma fonksiyonu */
 
 static uint8_t ADXL345_Init(ADXL345_Object_t *self)
@@ -254,7 +286,16 @@ static uint8_t ADXL345_Init(ADXL345_Object_t *self)
         return 0U;
     }
 
-    /* Full resolution, +/-2g */
+    /* MCU yeniden baslasa da sensorun eski ayarlari kalabilir. */
+    if (!ADXL345_WriteRegister(self, REG_INT_ENABLE, 0U) ||
+        !ADXL345_WriteRegister(self, ADXL345_REG_POWER_CTL, 0U) ||
+        !ADXL345_WriteRegister(self, REG_THRESH_TAP, TAP_THRESHOLD) ||
+        !ADXL345_WriteRegister(self, REG_DUR, TAP_DURATION) ||
+        !ADXL345_WriteRegister(self, REG_TAP_AXES, 0x07U) || /* XYZ */
+        !ADXL345_WriteRegister(self, REG_INT_MAP, 0U))       /* INT1 */
+        return 0U;
+
+    /* Full resolution, +/-2g, aktif yuksek INT1 */
     if (!ADXL345_WriteRegister(self,
                                ADXL345_REG_DATA_FORMAT,
                                ADXL345_FULL_RES))
@@ -287,6 +328,13 @@ static uint8_t ADXL345_Init(ADXL345_Object_t *self)
     {
         return 0U;
     }
+
+    /* Eski olaylari temizle ve sadece SINGLE_TAP kesmesini ac. */
+    if (!ReadInterruptSource(self, &value) ||
+        !ADXL345_WriteRegister(self, REG_INT_ENABLE, SINGLE_TAP_BIT) ||
+        !ADXL345_ReadRegister(self, REG_INT_ENABLE, &value) ||
+        !ADXL345_WaitStop(self->i2c_port) || value != SINGLE_TAP_BIT)
+        return 0U;
 
     self->is_initialized = 1U;
 

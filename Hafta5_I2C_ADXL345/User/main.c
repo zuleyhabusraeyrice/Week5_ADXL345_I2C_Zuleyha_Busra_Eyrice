@@ -34,6 +34,59 @@ static volatile float g_z = 0.0f;
 
 static volatile TiltState_t tilt_state = TILT_CENTER;
 
+/* ADXL345 INT1 -> J16 pin 2 (PB.0). LED8 -> PF.14. */
+static volatile uint32_t tap_irq_count = 0U;
+static volatile uint32_t tap_count = 0U;
+static uint32_t last_tap_ms = 0U;
+
+void GPABGH_IRQHandler(void)
+{
+    if (GPIO_GET_INT_FLAG(PB, BIT0))
+    {
+        GPIO_CLR_INT_FLAG(PB, BIT0);
+        tap_irq_count++;   /* I2C islemlerini ana donguye birak. */
+    }
+}
+
+static void TapGPIO_Init(void)
+{
+    SYS->GPB_MFPL &= ~SYS_GPB_MFPL_PB0MFP_Msk;
+    SYS->GPF_MFPH &= ~SYS_GPF_MFPH_PF14MFP_Msk;
+    PF14 = 0;
+    GPIO_SetMode(PF, BIT14, GPIO_MODE_OUTPUT);
+    GPIO_SetMode(PB, BIT0, GPIO_MODE_INPUT);
+    GPIO_CLR_INT_FLAG(PB, BIT0);
+    GPIO_EnableInt(PB, 0U, GPIO_INT_RISING);
+    NVIC_EnableIRQ(GPIO_PAPBPGPH_IRQn);
+}
+
+static void Tap_Update(uint32_t now)
+{
+    static uint32_t handled = 0U;
+    uint32_t pending = tap_irq_count;
+    uint8_t detected = 0U;
+
+    if (pending != handled)
+    {
+        handled = pending;
+        if (!sensor1->read_tap(sensor1, &detected))
+        {
+            sensor_error = 1U;
+            PF14 = 0;
+            return;
+        }
+        if (detected && (tap_count == 0U ||
+            (now - last_tap_ms) >= 250U))
+        {
+            tap_count++;
+            last_tap_ms = now;
+            PF14 = 1;
+        }
+    }
+    if ((now - last_tap_ms) >= 300U)
+        PF14 = 0;
+}
+
 /* Her 1 ms'de calisir */
 void SysTick_Handler(void)
 {
@@ -119,6 +172,7 @@ int32_t main(void)
     SystemCoreClockUpdate();
 
     LED_Init();
+    TapGPIO_Init();
 
     SYS_LockReg();
 
@@ -163,9 +217,13 @@ int32_t main(void)
     {
         uint32_t now = system_ms;
 
+        if (!sensor_error)
+            Tap_Update(now);
+
         /* Sensor hatasi varsa LED alarmi */
         if (sensor_error != 0U)
         {
+            PF14 = 0;
             ErrorLED_Update(now);
         }
 
