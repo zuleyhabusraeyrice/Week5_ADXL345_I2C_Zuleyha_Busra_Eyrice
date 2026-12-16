@@ -14,13 +14,26 @@ static volatile uint8_t sensor_error = 0U;
 /* Zaman sayaci */
 static volatile uint32_t system_ms = 0U;
 
+/* Sensor olcum verileri */
+
+static ADXL345_Data_t sensor_data;
+
+static volatile uint8_t read_result = 0U;
+static volatile uint32_t read_count = 0U;
+
+static volatile int16_t raw_x = 0;
+static volatile int16_t raw_y = 0;
+static volatile int16_t raw_z = 0;
+
+static volatile float g_x = 0.0f;
+static volatile float g_y = 0.0f;
+static volatile float g_z = 0.0f;
 
 /* Her 1 ms'de calisir */
 void SysTick_Handler(void)
 {
     system_ms++;
 }
-
 
 /* LED pinlerini hazirla */
 static void LED_Init(void)
@@ -38,7 +51,6 @@ static void LED_Init(void)
     PF8 = 0;
 }
 
-
 /* Uc LED'i birlikte kontrol et */
 static void LED_SetAll(uint8_t state)
 {
@@ -46,7 +58,6 @@ static void LED_SetAll(uint8_t state)
     PF7 = state;
     PF8 = state;
 }
-
 
 /* Sensor hata gostergesi */
 static void ErrorLED_Update(uint32_t now)
@@ -63,7 +74,6 @@ static void ErrorLED_Update(uint32_t now)
         LED_SetAll(led_state);
     }
 }
-
 
 int32_t main(void)
 {
@@ -124,14 +134,24 @@ int32_t main(void)
             ErrorLED_Update(now);
         }
 
-        /* Sensor baglantisini periyodik kontrol et */
+        /* 50 ms aralikla tek islemde X, Y ve Z oku */
         else if ((now - last_check) >= 50U)
         {
             last_check = now;
+            read_result = sensor1->read_xyz(sensor1, &sensor_data);
 
-            sensor_id = sensor1->read_devid(sensor1);
+            if (read_result == 1U)
+            {
+                raw_x = sensor_data.raw_x;
+                raw_y = sensor_data.raw_y;
+                raw_z = sensor_data.raw_z;
 
-            if (sensor_id == 0U)
+                g_x = sensor_data.g_x;
+                g_y = sensor_data.g_y;
+                g_z = sensor_data.g_z;
+                read_count++;
+            }
+            else
             {
                 sensor_error = 1U;
             }

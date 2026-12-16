@@ -17,6 +17,9 @@
 #define ADXL345_MEASURE          0x08U
 #define ADXL345_FULL_RES         0x08U
 
+#define ADXL345_REG_DATAX0  0x32U
+#define ADXL345_DATA_SIZE   6U
+
 /* Surucu fonksiyonlarinin bildirimleri */
 
 static uint8_t ADXL345_Init(ADXL345_Object_t *self);
@@ -25,7 +28,6 @@ static uint8_t ADXL345_ReadDEVID(ADXL345_Object_t *self);
 
 static uint8_t ADXL345_ReadXYZ(ADXL345_Object_t *self,
                                ADXL345_Data_t *out_data);
-
 
 /* Singleton: Tek bir sensor nesnesi */
 
@@ -40,7 +42,6 @@ static ADXL345_Object_t s_adxl345_instance =
     .read_devid     = ADXL345_ReadDEVID,
     .read_xyz       = ADXL345_ReadXYZ
 };
-
 
 /* Singleton erisim fonksiyonu */
 
@@ -182,7 +183,6 @@ static uint8_t ADXL345_WaitStop(I2C_T *port)
     return 1U;
 }
 
-
 /* Sensore register yaz */
 
 static uint8_t ADXL345_WriteRegister(
@@ -293,7 +293,6 @@ static uint8_t ADXL345_Init(ADXL345_Object_t *self)
     return 1U;
 }
 
-
 /* Sensor kimligini oku */
 
 static uint8_t ADXL345_ReadDEVID(ADXL345_Object_t *self)
@@ -320,16 +319,121 @@ static uint8_t ADXL345_ReadDEVID(ADXL345_Object_t *self)
     return id;
 }
 
-/* X, Y ve Z eksenlerini okuma fonksiyonu */
+/* 6 byte Burst Read ile XYZ olcumu */
 
 static uint8_t ADXL345_ReadXYZ(ADXL345_Object_t *self,
                                ADXL345_Data_t *out_data)
 {
-    (void)self;
-    (void)out_data;
+    I2C_T *port;
+    uint8_t buffer[ADXL345_DATA_SIZE];
+    uint8_t i;
 
-    /* Burst Read islemi daha sonra eklenecek */
+    if ((self == 0) || (out_data == 0))
+    {
+        return 0U;
+    }
+
+    if (self->is_initialized == 0U)
+    {
+        return 0U;
+    }
+
+    port = self->i2c_port;
+
+    if (!ADXL345_WaitStop(port))
+        return 0U;
+
+    /* START */
+
+    I2C_START(port);
+
+    if (!ADXL345_Wait(port, 0x08U))
+        goto error;
+
+    /* Sensor adresi + Write */
+
+    I2C_SET_DATA(port, self->dev_addr << 1);
+
+    I2C_SET_CONTROL_REG(port, I2C_CTL_SI);
+
+    if (!ADXL345_Wait(port, 0x18U))
+        goto error;
+
+    /* DATAX0 register adresi */
+
+    I2C_SET_DATA(port, ADXL345_REG_DATAX0);
+
+    I2C_SET_CONTROL_REG(port, I2C_CTL_SI);
+
+    if (!ADXL345_Wait(port, 0x28U))
+        goto error;
+
+    /* Repeated START */
+
+    I2C_SET_CONTROL_REG(port, I2C_CTL_STA_SI);
+
+    if (!ADXL345_Wait(port, 0x10U))
+        goto error;
+
+    /* Sensor adresi + Read */
+
+    I2C_SET_DATA(port, (self->dev_addr << 1) | 1U);
+
+    I2C_SET_CONTROL_REG(port, I2C_CTL_SI);
+
+    if (!ADXL345_Wait(port, 0x40U))
+        goto error;
+
+    /* Ilk 5 byte ACK ile okunur */
+
+    for (i = 0U; i < ADXL345_DATA_SIZE - 1U; i++)
+    {
+        I2C_SET_CONTROL_REG(port, (I2C_CTL_SI | I2C_CTL0_AA_Msk));
+
+        if (!ADXL345_Wait(port, 0x50U))
+            goto error;
+
+        buffer[i] = (uint8_t)I2C_GET_DATA(port);
+    }
+
+    /* Son byte NACK ile okunur */
+
+    I2C_SET_CONTROL_REG(port, I2C_CTL_SI);
+
+    if (!ADXL345_Wait(port, 0x58U))
+        goto error;
+
+    buffer[5] = (uint8_t)I2C_GET_DATA(port);
+
+    /* STOP */
+
+    I2C_SET_CONTROL_REG(port, I2C_CTL_STO_SI);
+
+    if (!ADXL345_WaitStop(port))
+        return 0U;
+
+    /* Low byte ve high byte birlestirme */
+
+    out_data->raw_x =
+        (int16_t)(((uint16_t)buffer[1] << 8) | buffer[0]);
+
+    out_data->raw_y =
+        (int16_t)(((uint16_t)buffer[3] << 8) | buffer[2]);
+
+    out_data->raw_z =
+        (int16_t)(((uint16_t)buffer[5] << 8) | buffer[4]);
+
+    /* Ham verileri g birimine donustur */
+
+    out_data->g_x = out_data->raw_x * self->scale_g;
+    out_data->g_y = out_data->raw_y * self->scale_g;
+    out_data->g_z = out_data->raw_z * self->scale_g;
+
+    return 1U;
+
+error:
+
+    I2C_SET_CONTROL_REG(port, I2C_CTL_STO_SI);
 
     return 0U;
 }
-
